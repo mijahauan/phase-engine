@@ -93,8 +93,8 @@ caps = control.get_capabilities()
     "combining_methods": ["mrc", "egc", "selection"],
     
     # Array center location (for client-side azimuth calculation to targets)
-    "array_center_lat": 38.918461,
-    "array_center_lon": -92.127974,
+    "array_center_lat": 38.9375,
+    "array_center_lon": -92.125,
     
     # Calibration status (steering vectors derived from known sources)
     "calibration": {
