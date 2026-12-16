@@ -3,11 +3,21 @@
 **Date:** 2026-03-03  
 **Version:** 1.3.0  
 
-**Phase Engine** is a high-performance middleware daemon that transforms an array of independent `ka9q-radio` SDR receivers into a coherent, steerable phased array. 
+**Phase Engine** aims to turn several `ka9q-radio` receivers into one coherent, steerable array. **It does not do that yet.** Today it works as a proxy: a client such as `hf-timestd` opens a channel through it as it would through a `radiod`, and Phase Engine opens that channel on every receiver and sends one stream back.
 
-It implements a transparent **Proxy Architecture**: to any downstream client (like `hf-timestd` or `SWL-ka9q`), Phase Engine looks and behaves exactly like a physical `radiod` receiver. However, when a client requests a frequency, Phase Engine intercepts the command, fetches the raw IQ streams from all physical antennas simultaneously, performs complex spatial beamforming (MVDR, MRC, etc.), and seamlessly pushes a single, high-SNR output stream back to the client.
+## What works today, and what does not
 
-## System Architecture
+| Part | State |
+| --- | --- |
+| Opening channels through the proxy, status multicast, restoring channels after a restart | Works |
+| Lining up the receivers' samples in time | **Missing.** Each pass takes whatever each receiver has buffered and lines it up by position, so the offset between antennas changes with packet arrival |
+| Lining up the receivers' phases | **Missing.** The combiner can apply a fixed calibration, but nothing measures one |
+| Combining for a client | Always `mrc`, and its weights carry no phase, so two antennas in opposite phase cancel |
+| Beam steering, MVDR and nulling | The weight calculations exist, and the plotting tool uses the same geometry. A client cannot ask for them, and without alignment they would not steer anything |
+
+Do not use the combined stream for a measurement. [The multi-antenna plan](docs/MULTI_ANTENNA_PHASING_PLAN.md) gives the evidence line by line and the work that would change each "missing" above. The sections below describe the design; where one goes beyond this table, the table holds.
+
+## System Architecture (the design)
 
 Phase Engine operates as a "middlebox" transparently closing the loop between the client application and the physical SDRs.
 
@@ -30,10 +40,10 @@ sequenceDiagram
     R-->>PE: Multicast RTP IQ (Antenna Center)
     
     Note over PE,PE: 4. DSP Beamforming
-    PE->>PE: Align time-stamps & apply MVDR steering weights
+    PE->>PE: Align time-stamps & apply steering weights (planned)
     
     Note over PE,C: 5. The Egress Data Plane
-    PE-->>C: Unicast RTP IQ (SSRC 1000) - Clean, beamformed float32 stream
+    PE-->>C: RTP IQ (SSRC 1000) - one combined float32 stream
 ```
 
 ### The Control Plane (The Proxy)
@@ -42,7 +52,7 @@ sequenceDiagram
 
 ### The Data Plane (DSP & Egress)
 - **Ingress**: Pulls raw `complex64` RTP streams from the physical radios.
-- **DSP Combiner**: Uses the geographic location of the transmitter and the local array geometry to calculate steering vectors and combine the streams.
+- **DSP Combiner**: Combines the streams. The design calculates steering vectors from the transmitter's location and the array geometry; today a client gets `mrc` without alignment.
 - **Egress**: Packages the mathematically combined `numpy` array back into standard RTP UDP packets and pushes them to the client.
 
 ## Design Philosophy: Python "Power of 10"
@@ -56,8 +66,8 @@ This daemon operates in a continuous, high-throughput environment alongside phys
 
 ## Features
 
-- **Transparent Integration**: Clients using `ka9q-python` require zero modification to use basic spatial combining. 
-- **Extended Spatial API**: Clients that *are* aware of Phase Engine can append geographic extensions to their requests:
+- **Transparent Integration**: Clients using `ka9q-python` open channels without modification.
+- **Extended Spatial API (planned)**: the client library accepts these geographic extensions; the server does not act on them yet:
   ```python
   # Standard ka9q-python channel creation
   channel = control.create_channel(
@@ -70,12 +80,12 @@ This daemon operates in a continuous, high-throughput environment alongside phys
       combining_method="mvdr",   # Use Capon beamforming
   )
   ```
-- **Supported DSP Methods**:
-  - `mrc` (Maximum Ratio Combining): Optimal for white-noise dominant environments.
+- **DSP methods in the combiner** (a client gets `mrc` whatever it asks for):
+  - `mrc` (Maximum Ratio Combining): meant for white noise. The present weights ignore phase and favour the weaker antenna.
   - `egc` (Equal Gain Combining): Aligns phases but ignores amplitude.
   - `selection`: Simply selects the antenna with the highest raw SNR.
   - `focus` / `beamform`: Standard delay-and-sum spatial matched filter.
-  - `mvdr` / `adaptive`: Minimum Variance Distortionless Response. Forces a deep null on interference while maintaining unity gain on the target.
+  - `mvdr` / `adaptive`: Minimum Variance Distortionless Response. Holds unity gain on the target while it minimises everything else.
 
 ## Setup & Configuration
 
