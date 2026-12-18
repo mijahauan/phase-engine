@@ -167,6 +167,10 @@ class RadiodSource:
                 preset=preset,
                 sample_rate=sample_rate,
                 encoding=self.default_encoding,
+                # Explicit LIFETIME 0 = never expires.  Without the tag radiod
+                # applies its dynamic-channel default, 20 s under ka9q-radio
+                # PR #316, and the health monitor would churn the channel.
+                lifetime=0,
                 timeout=5.0
             )
         except Exception as e:
@@ -467,6 +471,7 @@ class RadiodSource:
                                 preset="iq",
                                 sample_rate=int(self.default_sample_rate),
                                 encoding=self.default_encoding,
+                                lifetime=0,     # never expires; see create_channel
                             )
                             logger.info(f"{self.name}: Recreated channel at {freq_hz/1e6:.3f} MHz (SSRC={channel_info.ssrc})")
                             
